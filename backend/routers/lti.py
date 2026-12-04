@@ -95,7 +95,6 @@ async def _jwks(platform: dict) -> dict:
 
 @router.get("/login")
 async def initiate_login(
-    request: Request,
     iss: str,
     login_hint: str,
     target_link_uri: str,
@@ -138,6 +137,26 @@ async def initiate_login(
         secure=True, samesite="none", path="/api/lti",
     )
     return response
+
+
+@router.post("/login")
+async def initiate_login_form(
+    iss: str = Form(...),
+    login_hint: str = Form(...),
+    target_link_uri: str = Form(...),
+    client_id: str = Form(...),
+    lti_message_hint: str | None = Form(None),
+    lti_deployment_id: str | None = Form(None),
+):
+    """Handle the form-encoded login initiation sent by Moodle."""
+    return await initiate_login(
+        iss=iss,
+        login_hint=login_hint,
+        target_link_uri=target_link_uri,
+        client_id=client_id,
+        lti_message_hint=lti_message_hint,
+        lti_deployment_id=lti_deployment_id,
+    )
 
 
 @router.post("/launch")
