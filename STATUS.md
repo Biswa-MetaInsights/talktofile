@@ -14,6 +14,7 @@ describes the present. There are no dates and no history here; that's `CHANGELOG
 |---|---|
 | **Auth** | Guest + registered (legacy JWT *or* Supabase). **Google** social sign-in live. Password reset works in both modes (Supabase-handled, or native single-use 30-min token via Resend). |
 | **Upload & pipeline** | Single / multi / compare modes. Extract → index → summarize across PDF, Word, Excel, PowerPoint, HTML, JSON, CSV, Markdown, text, and many source formats. Zero-text files are skipped (not fatal) in a multi-file batch. Once ready, the landing page drops the user straight into the section they picked (e.g. Slides) — no Proceed click. |
+| **PDF tables and OCR** | Deployed: ordinary ruled-table rows, bounded local Tesseract OCR, original page markers and warnings for unrecovered content. English OCR is included by default. Verified on the Hetzner image and through a live browser upload/Q&A; existing answering models unchanged. |
 | **Chat** | Streaming Q&A over WebSocket with auto-reconnect, suggested questions, citation grounding. |
 | **Tool sections** | Summary, Flashcards, Podcast, Slides, Translate, Charts — all six render and generate. |
 | **Slides** | Designed decks: the AI picks from 10 layouts (cover, agenda, section divider, bullets, big numbers, comparison, process, cards, quote, closing) across 3 redesigned themes (Classic corporate / Minimal editorial / Bold dark keynote) + accent colour; the preview and the .pptx match. Pro sends more of each document to the model (10k vs 8k chars — `slides_context_chars` in `core/config.py`). Editable per layout (incl. switching a slide's layout), AI-refinable; free for all (Pro gate removed). Inline render + opt-in .pptx download that reuses already-generated slides. |
@@ -26,12 +27,11 @@ describes the present. There are no dates and no history here; that's `CHANGELOG
 
 ## In progress
 
-PDF parsing improvement: local ruled-table extraction and Tesseract OCR, plus an
-optional EU LlamaParse adapter with per-upload consent and a persistent credit
-reservation limit. All 33 local/simulated-provider checks, backend import and
-frontend production build pass on the feature branch; visual review is pending.
-Live LlamaParse accuracy testing and production deployment await
-an actual EU API key and authenticated Hetzner access. See `docs/PDF_PARSING.md`.
+Optional EU LlamaParse: adapter, per-upload consent and persistent credit
+reservation limit are implemented, but cloud parsing is disabled in production.
+Activation awaits an EU API key, real provider quality/cost checks and review of
+the enabled consent UI. Local OCR/table extraction is already deployed and the
+live upload/Q&A check passed. See `docs/PDF_PARSING.md` and the validation report.
 
 ---
 

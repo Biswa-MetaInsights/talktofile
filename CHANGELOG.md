@@ -17,6 +17,8 @@ predate this convention and are longer than it allows; leave them as they are.
 
 ---
 
+### 2026-12-09 — Deployed local PDF table extraction and OCR; optional EU LlamaParse stays disabled pending a key and live validation.
+
 ### 2026-10-08 — Use-case pages get their own `<head>`, an FAQ section and FAQPage JSON-LD, baked into static HTML at build (`dist/<slug>.html`); added to `sitemap.xml`
 
 ### 2026-10-08 — Use-case landing pages: `/students`, `/research`, `/legal`, `/business` (hero copy + default mode per page; `src/lib/landingVariants.ts`)

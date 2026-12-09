@@ -93,9 +93,10 @@ real cloud extraction quality or answering-model accuracy**.
 Before enabling cloud parsing in production, run representative real PDFs with
 an actual EU key, compare cell associations/units/figure descriptions to the
 originals, check job usage in the provider dashboard, and verify consent and
-retention wording in the deployed UI. At implementation time, no actual key was
-available and the Hetzner browser was at its sign-in page. Production deployment
-and live cloud validation remain pending.
+retention wording in the enabled UI. Local OCR/table extraction was deployed in
+PR #20 and passed an actual production-browser upload/Q&A test. No EU key is
+configured, so optional cloud parsing remains disabled and unvalidated live.
+See `PDF_PARSING_VALIDATION.md` for the release evidence and limits.
 
 For deployment, follow `DEPLOY.md`, retain the `parse_budget` volume, rebuild the
 backend (to install Tesseract) and web image, and check `/api/health`. Existing
