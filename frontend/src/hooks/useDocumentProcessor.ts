@@ -23,7 +23,7 @@ export interface DocumentProcessor {
   reset: () => void
 }
 
-export function useDocumentProcessor(token: string | null, plan: Plan): DocumentProcessor {
+export function useDocumentProcessor(token: string | null, plan: Plan, allowCloudParsing = false): DocumentProcessor {
   const [stage, setStage] = useState('')
   const [stageMsg, setStageMsg] = useState('')
   const [files, setFiles] = useState<File[]>([])
@@ -72,7 +72,7 @@ export function useDocumentProcessor(token: string | null, plan: Plan): Document
     setProgress(8)
 
     try {
-      const res = await documentApi.upload(selected)
+      const res = await documentApi.upload(selected, allowCloudParsing)
       if (uploadGen.current !== gen) return // superseded while the upload request was in flight
       const { session_id, filenames } = res.data
 
@@ -133,7 +133,7 @@ export function useDocumentProcessor(token: string | null, plan: Plan): Document
       setFiles([])
       setProgress(0)
     }
-  }, [token, plan])
+  }, [token, plan, allowCloudParsing])
 
   const processUrl = useCallback(async (url: string) => {
     const gen = ++uploadGen.current

@@ -3,7 +3,7 @@ FROM python:3.12-slim
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
+    curl tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Run as non-root.
-RUN useradd -m -u 10001 appuser && chown -R appuser /app
+RUN mkdir -p /app/var && useradd -m -u 10001 appuser && chown -R appuser /app
 USER appuser
 
 EXPOSE 9099

@@ -109,9 +109,11 @@ export const feedbackApi = {
 }
 
 export const documentApi = {
-  upload: (files: File[]) => {
+  parsingCapabilities: () => api.get<{ cloud_pdf_available: boolean }>('/document/parsing-capabilities'),
+  upload: (files: File[], allowCloudParsing = false) => {
     const form = new FormData()
     files.forEach((f) => form.append('files', f))
+    form.append('allow_cloud_parsing', String(allowCloudParsing))
     return api.post<{ session_id: string; filenames: string[] }>('/document/upload', form)
   },
   uploadUrl: (url: string) =>

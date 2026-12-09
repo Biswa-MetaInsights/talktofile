@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import re
-from fastapi import APIRouter, Depends, File, UploadFile, HTTPException, WebSocket, WebSocketDisconnect, Request
+from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException, WebSocket, WebSocketDisconnect, Request
 from pydantic import BaseModel
 from core.auth import get_current_user, resolve_ws_user
 from core.session_store import session_store
@@ -57,6 +57,7 @@ def _check_extension(filename: str) -> str:
 async def upload_documents(
     request: Request,
     files: list[UploadFile] = File(...),
+    allow_cloud_parsing: bool = Form(False),
     current_user: dict = Depends(get_current_user),
 ):
     settings = get_settings()
@@ -112,6 +113,7 @@ async def upload_documents(
         filenames.append(f.filename)
 
     session = session_store.create(current_user["username"])
+    session.allow_cloud_parsing = allow_cloud_parsing
     # Stash the accepted filenames so the process WS knows what to expect.
     session._pending_filenames = filenames  # type: ignore[attr-defined]
 
@@ -119,6 +121,11 @@ async def upload_documents(
     log_usage(current_user["username"], "upload", f"{len(filenames)} file(s), plan={plan}")
 
     return {"session_id": session.session_id, "filenames": filenames, "status": "processing"}
+
+
+@router.get("/parsing-capabilities")
+async def parsing_capabilities():
+    return {"cloud_pdf_available": get_settings().cloud_pdf_available}
 
 
 @router.websocket("/process/{session_id}")
@@ -184,7 +191,7 @@ async def process_document_ws(websocket: WebSocket, session_id: str):
         await websocket.send_json({"stage": stage.value, "message": message})
 
     try:
-        await run_pipeline(session, files, on_progress)
+        await run_pipeline(session, files, on_progress, allow_cloud=session.allow_cloud_parsing)
         await websocket.send_json({
             "stage": "ready",
             "mode": session.mode,

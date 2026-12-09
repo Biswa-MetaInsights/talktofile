@@ -4,7 +4,7 @@
 moves between not-started / in-progress / done, or gets reverted, edit its entry so this file always
 describes the present. There are no dates and no history here; that's `CHANGELOG.md`'s job.
 
-*Last reviewed: 2026-08-06.*
+*Last reviewed: 2026-12-09.*
 
 ---
 
@@ -26,8 +26,12 @@ describes the present. There are no dates and no history here; that's `CHANGELOG
 
 ## In progress
 
-Nothing is mid-flight. The last change was hero headline copy (now *"Make anything."*); the layout
-constraint that governs it is documented in `CLAUDE.md` → Design / Brand.
+PDF parsing improvement: local ruled-table extraction and Tesseract OCR, plus an
+optional EU LlamaParse adapter with per-upload consent and a persistent credit
+reservation limit. All 33 local/simulated-provider checks, backend import and
+frontend production build pass on the feature branch; visual review is pending.
+Live LlamaParse accuracy testing and production deployment await
+an actual EU API key and authenticated Hetzner access. See `docs/PDF_PARSING.md`.
 
 ---
 
@@ -44,9 +48,9 @@ constraint that governs it is documented in `CLAUDE.md` → Design / Brand.
 - **Real billing.** Pro is granted only via the `PRO_EMAILS` env var; there is no payment flow.
 - **Persistence of chats/documents.** By design — sessions are in-memory and lost on refresh. A
   confirm dialog and a `beforeunload` guard mitigate accidental loss; there is no save/restore.
-- **OCR.** Files with images are no longer rejected (the text layer is extracted, images ignored),
-  but a fully scanned file has nothing to read. In a batch it's skipped; as a lone file it fails
-  with a "run OCR first" message.
+- **General image understanding.** Local OCR recovers visible text only. Complex
+  diagrams, photos and multi-page/merged tables still require real provider quality
+  validation; the optional cloud adapter alone does not establish that capability.
 - **Chapter scoping beyond Summary.** The shared mechanism is built and meant to be reused. Extending
   it to Translate / Flashcards / Podcast / Slides means accepting `chapter_ids` in that tool's
   endpoint. **Charts is tabular** (different shape). **Chat is the biggest** — retrieval needs
