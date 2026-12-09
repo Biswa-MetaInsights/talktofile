@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { UserProfile, Plan, SessionInfo, DocumentSummary } from '../types'
+import { clearAuthToken, readAuthToken } from '../lib/authStorage'
 
 // Absolute backend origin, for split deployments where the frontend and backend
 // live on different hosts (e.g. Vercel + Render). Set VITE_API_URL to the backend
@@ -14,7 +15,7 @@ const api = axios.create({
 })
 
 // Current auth token, kept in sync by AuthContext. Falls back to the legacy
-// localStorage token when Supabase isn't in use.
+// active tab's LTI token or the standalone legacy token when needed.
 let authToken: string | null = null
 export function setAuthToken(token: string | null) {
   authToken = token
@@ -37,7 +38,7 @@ export function setUnauthorizedHandler(fn: UnauthorizedHandler | null) {
 }
 
 api.interceptors.request.use((config) => {
-  const token = authToken || localStorage.getItem('ttf_token')
+  const token = authToken || readAuthToken()
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
@@ -58,7 +59,7 @@ api.interceptors.response.use(
       if (onUnauthorized) {
         onUnauthorized()
       } else {
-        localStorage.removeItem('ttf_token')
+        clearAuthToken()
         _programmaticReload = true
         window.location.reload()
       }

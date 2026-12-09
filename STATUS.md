@@ -27,6 +27,13 @@ describes the present. There are no dates and no history here; that's `CHANGELOG
 
 ## In progress
 
+Moodle LTI 1.3 Core pilot: launch compatibility, transaction validation and
+tab-local authentication fixes pass automated signed-launch/storage checks.
+Private MoodleCloud registration, release deployment and real teacher/learner
+browser verification are pending; the demo video is not yet recorded. This
+scope provides SSO with manual lesson upload, not course-file sync, grades,
+Deep Linking or rosters. See `docs/LTI_1_3.md` and `docs/MOODLE_DEMO.md`.
+
 Optional EU LlamaParse: adapter, per-upload consent and persistent credit
 reservation limit are implemented, but cloud parsing is disabled in production.
 Activation awaits an EU API key, real provider quality/cost checks and review of
