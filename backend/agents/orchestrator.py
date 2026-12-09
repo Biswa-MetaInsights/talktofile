@@ -56,39 +56,12 @@ def _join_pages(pages: list[str]) -> str:
 
 
 def _extract_pdf_text(content: bytes) -> str:
-    """Extract text from a PDF, trying pdfplumber first then PyMuPDF.
-
-    Different engines succeed on different PDFs (CID/embedded fonts common in
-    European documents often defeat one but not the other), so we try both and
-    keep whichever yields more text. Pages are tagged with [Page N] markers.
-    """
-    best_pages: list[str] = []
-
-    # Engine 1: pdfplumber
-    try:
-        import pdfplumber
-        with pdfplumber.open(io.BytesIO(content)) as pdf:
-            best_pages = [page.extract_text() or "" for page in pdf.pages]
-    except Exception:
-        best_pages = []
-
-    # Engine 2: PyMuPDF (fitz) — often recovers text pdfplumber misses.
-    try:
-        import fitz  # PyMuPDF
-        with fitz.open(stream=content, filetype="pdf") as doc:
-            alt_pages = [page.get_text("text") or "" for page in doc]
-        if len("".join(alt_pages).strip()) > len("".join(best_pages).strip()):
-            best_pages = alt_pages
-    except Exception:
-        pass
-
-    best = _join_pages(best_pages)
-    if not best.strip():
-        raise NoReadableTextError(
-            "This PDF has no embedded text layer — it looks like a scanned or "
-            "image-only document. Please upload a text-based PDF (or run OCR on it first)."
-        )
-    return best
+    """Synchronous local-only entry point (also used by compatibility callers)."""
+    from core.pdf_extraction import extract_pdf_locally
+    text = extract_pdf_locally(content, get_settings()).text
+    if not text.strip():
+        raise NoReadableTextError("No readable text could be recovered from this PDF, including with OCR.")
+    return text
 
 
 # Zip-based formats (docx/xlsx) can be "zip bombs" — tiny files that decompress
@@ -193,10 +166,19 @@ def extract_text_from_file(filename: str, content: bytes) -> str:
 ProgressCallback = Callable[[PipelineStage, str], Awaitable[None]]
 
 
-async def _analyse_into_document(filename: str, content: bytes, client: AsyncOpenAI) -> DocumentData:
+async def _analyse_into_document(
+    filename: str, content: bytes, client: AsyncOpenAI, allow_cloud: bool = False,
+) -> DocumentData:
     """Extract → detect language → chunk/embed/index/summarise one file."""
-    raw_text = extract_text_from_file(filename, content)
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext == "pdf":
+        from core.pdf_extraction import extract_pdf
+        result = await extract_pdf(content, get_settings(), allow_cloud=allow_cloud)
+        raw_text = result.text
+        if not raw_text.strip():
+            raise NoReadableTextError("No readable text could be recovered from this PDF, including with OCR.")
+    else:
+        raw_text = await asyncio.to_thread(extract_text_from_file, filename, content)
     # Skip language detection for code/markup/data files — it's unreliable there.
     if ext in CODE_LIKE_EXTS:
         lang_code = "en"
@@ -212,6 +194,8 @@ async def _analyse_into_document(filename: str, content: bytes, client: AsyncOpe
         index=index,
         summary=summary,
         raw_text=raw_text,
+        # PDFs keep normal retrieval: treating a long PDF as a spreadsheet would
+        # bypass retrieval and expose only its first 12,000 characters to Q&A.
         is_tabular=ext in TABULAR_EXTS,
         chapters=segment_into_chapters(raw_text),
     )
@@ -221,12 +205,13 @@ async def run_pipeline(
     session: DocumentSession,
     files: list[tuple[str, bytes]],
     on_progress: ProgressCallback,
+    allow_cloud: bool = False,
 ) -> None:
     """Process one or more files into the session.
 
-    Files that contain images / other non-extractable content are still processed:
-    we pull out whatever readable text they have and ignore the rest. A file with NO
-    extractable text at all (e.g. a fully scanned / image-only PDF) is skipped rather
+    PDFs preserve table rows and use local OCR; advanced cloud parsing additionally
+    requires per-upload consent and server configuration. A file with NO
+    recoverable text after extraction/OCR is skipped rather
     than aborting the whole upload, so the remaining readable files still go through.
     The session only fails if NONE of the uploaded files yield any readable text.
     A malformed/corrupt file still aborts (it's a broken file, not an image-only one).
@@ -243,7 +228,7 @@ async def run_pipeline(
             label = f"({i}/{total}) " if total > 1 else ""
             await on_progress(PipelineStage.EXTRACTING, f"{label}Analysing {filename}...")
             try:
-                doc = await _analyse_into_document(filename, content, client)
+                doc = await _analyse_into_document(filename, content, client, allow_cloud=allow_cloud)
             except NoReadableTextError:
                 # No extractable text (image-only / scanned). Don't fail the whole
                 # upload — skip this file and keep going with the others.
@@ -251,7 +236,7 @@ async def run_pipeline(
                 await on_progress(
                     PipelineStage.EXTRACTING,
                     f"{label}Skipped '{filename}' — no readable text found "
-                    "(image-only or scanned); continuing with the rest.",
+                    "after extraction and OCR; continuing with the rest.",
                 )
                 continue
             documents.append(doc)
@@ -263,7 +248,7 @@ async def run_pipeline(
             target = f"'{skipped[0]}'" if len(skipped) == 1 else "the uploaded file(s)"
             raise NoReadableTextError(
                 f"No readable text could be extracted from {target}. The content looks "
-                "image-only or scanned. Please upload a text-based file (or run OCR on it first)."
+                "unreadable after extraction and OCR. Try a clearer scan or a text-based file."
             )
 
         session.documents = documents

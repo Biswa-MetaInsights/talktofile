@@ -1,5 +1,7 @@
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from pydantic import Field
+from typing import Literal
 
 DEFAULT_SECRET = "change-me-in-production-use-long-random-string"
 
@@ -27,6 +29,26 @@ class Settings(BaseSettings):
     pro_daily_questions: int = 300
     free_daily_uploads: int = 5
     pro_daily_uploads: int = 50
+
+    # Local PDF parsing has no model/API fees. OCR runs in memory via Tesseract.
+    pdf_max_pages: int = Field(default=200, ge=1, le=1000)
+    pdf_ocr_enabled: bool = True
+    pdf_ocr_languages: str = "eng"
+    pdf_ocr_max_pages: int = Field(default=10, ge=0, le=50)
+    pdf_ocr_timeout_seconds: int = Field(default=15, ge=1, le=60)
+    # Cloud parsing requires BOTH this switch and consent on the upload request.
+    llamaparse_enabled: bool = False
+    llama_cloud_api_key: str = ""
+    llamaparse_tier: Literal["cost_effective", "agentic", "agentic_plus"] = "agentic"
+    llamaparse_max_pages_per_file: int = Field(default=20, ge=1, le=100)
+    llamaparse_timeout_seconds: int = Field(default=120, ge=1, le=300)
+    llamaparse_monthly_credit_limit: int = Field(default=9000, ge=0, le=9000)
+    llamaparse_budget_db: str = "var/parse_budget.sqlite3"
+
+    @property
+    def cloud_pdf_available(self) -> bool:
+        return bool(self.llamaparse_enabled and self.llama_cloud_api_key.strip()
+                    and self.llamaparse_monthly_credit_limit > 0)
 
     def daily_question_limit(self, plan: str) -> int:
         return self.pro_daily_questions if plan == "pro" else self.free_daily_questions

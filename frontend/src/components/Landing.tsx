@@ -15,6 +15,7 @@ import { smoothScrollTo } from '../lib/smoothScroll'
 import { HOME_VARIANT, applyVariantMeta, getLandingVariant } from '../lib/landingVariants'
 import { useAuth } from '../context/AuthContext'
 import { useDocumentProcessor } from '../hooks/useDocumentProcessor'
+import { documentApi } from '../api/client'
 import markWhite from '../assets/mark-white.svg'
 import { PLAN_LIMITS } from '../types'
 import type { AppMode, SessionInfo } from '../types'
@@ -41,7 +42,7 @@ const STEPS = [
 const FEATURES = [
   { icon: FileText, title: 'Answers only from your file', body: 'Every answer is pulled straight from your document and shows where it came from. Nothing borrowed from the open web.' },
   { icon: ShieldCheck, title: 'It says “I don’t know”', body: 'If the answer isn’t in your file, you’ll be told. No guessing, no filling the gap.' },
-  { icon: Lock, title: 'Nothing is stored', body: 'Your file lives in memory for one session and disappears on refresh. Never written to disk, never trained on.' },
+  { icon: Lock, title: 'Private by default', body: 'Standard processing keeps document content in session memory. Optional advanced PDF parsing has separate retention, explained before you choose it.' },
   { icon: Sparkles, title: 'More than just answers', body: 'Turn any file into summaries, flashcards, slide decks, podcast scripts, translations and charts, all from a single upload.' },
   { icon: Globe, title: 'Any language in, any language out', body: 'Supports more than 15+ languages, including Arabic, Chinese, Hindi and Spanish. Upload in any of them and get clear answers in the language you choose.' },
   { icon: Files, title: 'Works with any file', body: 'PDF, Word, Excel, PowerPoint and more. If it’s a document, you can talk to it.' },
@@ -51,7 +52,7 @@ const FEATURES = [
 
 const AUDIENCES = [
   { icon: GraduationCap, title: 'Students and researchers', body: 'Turn dense textbooks, lecture slides, and papers into summaries, flashcards, and quick answers, without reading every page.' },
-  { icon: Scale, title: 'Legal and contracts', body: 'Pull clauses, deadlines, and obligations out of contracts, leases, and policies. Nothing you upload is stored, so client-sensitive files stay private.' },
+  { icon: Scale, title: 'Legal and contracts', body: 'Pull clauses, deadlines, and obligations out of contracts, leases, and policies. Standard processing keeps document content in session memory.' },
   { icon: LineChart, title: 'Finance and analysts', body: 'Question your spreadsheets and reports, turn the tables into charts, and pull out the figures that matter. Every number comes straight from your file, never invented.' },
   { icon: HeartPulse, title: 'Medical and health records', body: 'Make sense of lab results, medical letters, and insurance documents in plain English, privately, with no account.' },
   { icon: Briefcase, title: 'Professionals and consultants', body: 'Get through long reports, manuals, and meeting notes fast, and ask exactly what you need to know.' },
@@ -68,7 +69,7 @@ const PLAN_FEATURES: { name: string; basic: boolean; pro: boolean }[] = [
   { name: 'Translation and podcast scripts', basic: true, pro: true },
   { name: 'Source-cited answers', basic: true, pro: true },
   { name: 'Talk to web and video links', basic: true, pro: true },
-  { name: 'Private, nothing stored', basic: true, pro: true },
+  { name: 'Private by default', basic: true, pro: true },
   { name: 'Upload several files at once', basic: false, pro: true },
   { name: 'Larger file uploads (up to 8MB)', basic: false, pro: true },
   { name: 'Compare documents side by side', basic: false, pro: true },
@@ -169,9 +170,18 @@ export default function Landing({ onEnter, onBusyChange }: Props) {
   const { token, user } = useAuth()
   const plan = user?.plan ?? 'free'
   const limits = PLAN_LIMITS[plan]
+  const [cloudPdfAvailable, setCloudPdfAvailable] = useState(false)
+  const [allowCloudParsing, setAllowCloudParsing] = useState(false)
+  useEffect(() => {
+    let active = true
+    documentApi.parsingCapabilities()
+      .then(({ data }) => { if (active) setCloudPdfAvailable(data.cloud_pdf_available) })
+      .catch(() => {}) // Older/offline backends keep local processing available.
+    return () => { active = false }
+  }, [])
 
   const { stage, stageMsg, progress, error, session, processing, removing, files, processFiles, processUrl, removeFile, reset } =
-    useDocumentProcessor(token, plan)
+    useDocumentProcessor(token, plan, allowCloudParsing)
 
   // Which use-case page this is (/students, /legal, …) — drives the hero copy,
   // trust row, default mode and footer note. See lib/landingVariants.ts.
@@ -613,7 +623,7 @@ export default function Landing({ onEnter, onBusyChange }: Props) {
               <div className="w-14 h-14 rounded-full bg-[#E2611B]/10 flex items-center justify-center">
                 <Lock className="w-6 h-6 text-[#E2611B]" strokeWidth={2.25} />
               </div>
-              <span className="mt-3 font-merriweather font-medium text-[15px] text-slate-700 text-center leading-snug">Nothing stored</span>
+              <span className="mt-3 font-merriweather font-medium text-[15px] text-slate-700 text-center leading-snug">Private by default</span>
             </div>
             <div className="flex flex-col items-center w-28">
               <div className="w-14 h-14 rounded-full bg-[#E2611B]/10 flex items-center justify-center">
@@ -712,6 +722,25 @@ export default function Landing({ onEnter, onBusyChange }: Props) {
                     <p className="mt-3 flex items-center gap-1.5 text-sm text-brand-500 px-1">
                       <AlertCircle className="w-4 h-4 flex-shrink-0" /> {heroError}
                     </p>
+                  )}
+
+                  {cloudPdfAvailable && (
+                    <label className="mt-4 flex items-start gap-3 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowCloudParsing}
+                        onChange={(e) => setAllowCloudParsing(e.target.checked)}
+                        aria-describedby="advanced-pdf-privacy"
+                        className="mt-1 h-4 w-4 shrink-0 accent-[#E2611B]"
+                      />
+                      <span>
+                        Use advanced parsing for difficult PDF pages
+                        <span id="advanced-pdf-privacy" className="mt-1 block text-slate-500 dark:text-slate-400">
+                          Sends selected pages to LlamaParse in the EU. Source files may be retained for 48 hours.
+                          Leave unchecked to process PDFs on Talktofile without this additional provider.
+                        </span>
+                      </span>
+                    </label>
                   )}
 
                   {/* OR divider */}

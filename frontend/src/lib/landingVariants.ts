@@ -45,7 +45,7 @@ export interface LandingVariant {
   meta?: PageSeo
 }
 
-const NOTHING_STORED = { icon: Lock, label: 'Nothing stored' }
+const NOTHING_STORED = { icon: Lock, label: 'Private by default' }
 const NO_SIGNUP = { icon: Zap, label: 'No sign-up needed to start' }
 
 export const HOME_VARIANT: LandingVariant = {

@@ -5,6 +5,8 @@ backend/**/__pycache__/
 backend/*.pyc
 backend/*.db
 backend/*.sqlite3
+backend/var/
+.pytest_cache/
 frontend/node_modules/
 frontend/dist/
 frontend/android/

@@ -35,15 +35,15 @@ export const PAGE_SEO = {
     faqs: [
       { q: 'How do citations work?', a: 'Every answer shows the page or section it came from, so you can check it against the original.' },
       { q: 'Can I work across several papers?', a: 'Yes. Upload multiple papers and ask questions across them to compare and cross-check findings.' },
-      { q: 'Does it understand tables and figures?', a: "It reads the text and tables in your papers, including long ones. Figures and images aren't supported yet." },
+      { q: 'Does it understand tables and figures?', a: 'It extracts PDF text and ordinary tables, and can recognize text in scans. Where available, optional advanced PDF parsing can help with difficult pages. Some figures may still need checking against the original.' },
       { q: 'Will it make things up?', a: 'No. Talktofile answers only from the files you upload, not from general knowledge, and shows where each answer comes from.' },
     ],
   },
   legal: {
     title: 'Chat with Contracts and Legal Documents | Talktofile',
-    description: 'Ask about terms, obligations, and deadlines in plain language. Your contracts are never stored. Translate into 15+ languages.',
+    description: 'Ask about terms, obligations, and deadlines in plain language, with private session processing by default. Translate into 15+ languages.',
     faqs: [
-      { q: 'Are my contracts stored?', a: 'No. Files are processed in memory and never stored.' },
+      { q: 'Are my contracts stored?', a: 'Standard processing keeps document content in session memory. If you choose optional advanced PDF parsing, selected pages go to LlamaParse in the EU, where source files may be retained for 48 hours.' },
       { q: 'What can I ask?', a: 'Anything about the document: payment terms, notice periods, renewal dates, termination clauses, or who is responsible for what.' },
       { q: 'Does it work with contracts in other languages?', a: 'Yes. It supports 15+ languages and can translate documents.' },
       { q: 'Is this legal advice?', a: 'No. Talktofile helps you find and understand what a document says. For advice on your situation, consult a lawyer.' },
@@ -56,7 +56,7 @@ export const PAGE_SEO = {
       { q: 'Which files can I use?', a: 'Excel, PDF, PowerPoint, Word, and 50+ other formats, plus website links.' },
       { q: 'Can it turn spreadsheets into charts?', a: 'Yes. Charts mode turns your data into visuals you can drop into a presentation.' },
       { q: 'Can it make slides?', a: "Yes. Slides mode turns a report's key points into finished slides ready to present." },
-      { q: 'Is my company data stored?', a: 'No. Files are processed in memory and never stored.' },
+      { q: 'Is my company data stored?', a: 'Standard processing keeps document content in session memory. If you choose optional advanced PDF parsing, selected pages go to LlamaParse in the EU, where source files may be retained for 48 hours.' },
     ],
   },
 } satisfies Record<string, PageSeo>

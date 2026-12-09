@@ -65,8 +65,8 @@ survives only in **code comments, the `sage_agent.py` / `SageAgent` identifiers,
 `APP_OVERVIEW.md` / `PITCH.md`**. Those are leftovers, not the current name — don't reintroduce it
 in user-facing copy, prompts, or persona text.
 
-Key product principles: **accurate (sourced answers only), private (files live in memory for the
-session, not persisted to disk), and simple.**
+Key product principles: **accurate (sourced answers only), private (extracted content lives in
+session memory by default; optional external PDF parsing has disclosed retention), and simple.**
 
 There are two plans: **free** (1 file, ≤5 MB) and **pro** (up to 5 files, ≤8 MB each, document
 comparison + multi-file analysis). Real billing does not exist yet — Pro is granted to specific
@@ -220,7 +220,7 @@ All routes are under `/api`. Routers: `auth`, `document`, `chat`, `feedback` (se
 **The agent pipeline** (`backend/agents/`) — uploads are processed by an orchestrated set of agents:
 | Agent | Role |
 |---|---|
-| `orchestrator.py` | State machine: Extract → Lingua → Analyst → Ready. Also holds all per-format text extraction (PDF via pdfplumber+PyMuPDF, docx/xlsx/pptx, html, json, plain text) with zip-bomb and scanned-PDF guards. A file yielding **zero** text is **skipped** (name collected in `session.skipped_files`) so the rest of the batch still processes; it only raises `NoReadableTextError` when **no** file produced text. `MalformedFileError` (corrupt) still aborts. |
+| `orchestrator.py` | State machine: Extract → Lingua → Analyst → Ready. PDF extraction delegates to `core/pdf_extraction.py` (local text/tables/OCR, opt-in cloud fallback); other formats retain their existing readers and zip-bomb guard. A file yielding **zero** recoverable text is **skipped** (name collected in `session.skipped_files`) so the rest of the batch still processes; it only raises `NoReadableTextError` when **no** file produced text. Corrupt files still abort. |
 | `chapters.py` | **Not an agent — a pure helper.** `segment_into_chapters(raw_text)` returns ordered `{index, id("ch1"…), title, start, end}` **char offsets** into `raw_text` (no text is duplicated), by heading heuristics with a `[Page N]`/`[Slide N]` fallback — **no model call**. `public_chapters` strips offsets for the API; `chapters_text` concatenates selected chapters (empty/unknown ids → whole doc). |
 | `lingua_agent.py` | Detects document language (skipped for code/markup/data files). |
 | `analyst_agent.py` | Chunks text, embeds, builds the FAISS index, writes the summary, and generates suggested questions. |
@@ -230,7 +230,9 @@ All routes are under `/api`. Routers: `auth`, `document`, `chat`, `feedback` (se
 
 **Config & limits** (`core/config.py`): plan tiers, per-day usage caps (cost control against the
 OpenAI bill), CORS origins, Supabase toggle. Sessions live in memory (`core/session_store.py`) —
-documents are **not** written to disk.
+extracted document content is **not** written to disk. Optional LlamaParse sends
+selected pages to an external provider with separate retention; see `docs/PDF_PARSING.md`.
+The persistent parse-budget volume holds credit counters only.
 
 **Auth** (`core/auth.py`, `core/supabase_auth.py`): legacy custom JWT by default. If
 `SUPABASE_JWT_SECRET` is set, the backend verifies Supabase-issued JWTs instead. See
@@ -453,11 +455,14 @@ shared by design: `ChapterPicker`, `parseChapterSelection`, and the `onChapterSc
 wiring. Extending it to another tool means accepting `chapter_ids` in that tool's endpoint and scoping
 the source text — **don't fork the picker.** Which tools are done is in `STATUS.md`.
 
-**OCR — absent, but image-bearing files still work.** The app extracts whatever text layer exists and
-ignores images. A file with **zero** extractable text is **skipped** in a multi-file upload (readable
-files still process; skipped names come back in `SessionInfo.skipped` → the amber banner in
-`App.tsx`). A **single** image-only file fails with "no readable text — run OCR first", because
-there'd be nothing to chat about.
+**PDF extraction.** `core/pdf_extraction.py` recovers per-page text, ordinary ruled
+tables and scanned text through local Tesseract OCR. Processing limits and language
+settings live in `core/config.py` and `backend/.env.example`. The cloud fallback
+requires server enablement, an EU key and explicit per-upload consent; existing
+clients default to local-only. Keep the persistent credit ledger across restarts.
+OCR does not interpret arbitrary images. Files with zero recovered text are still
+skipped; unreadable pages within a readable PDF are marked in its source text.
+See `docs/PDF_PARSING.md` for cost, retention and release requirements.
 
 ---
 

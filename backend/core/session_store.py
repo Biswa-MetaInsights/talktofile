@@ -32,6 +32,7 @@ class DocumentData:
 class DocumentSession:
     session_id: str
     username: str
+    allow_cloud_parsing: bool = False
     documents: list[DocumentData] = field(default_factory=list)
     suggested_questions: list[str] = field(default_factory=list)
     # Files that were uploaded but yielded no readable text (image-only / scanned)
