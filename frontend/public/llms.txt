@@ -1,0 +1,25 @@
+# Talktofile
+
+> Talktofile is a browser-based document assistant from MetaInsights BV. Ask questions about your files and create summaries, flashcards, slides and charts.
+
+## Product
+
+- [Talktofile](https://talktofile.ai/): Upload a document or add a supported URL, then choose a task.
+- [Students](https://talktofile.ai/students): Study notes and flashcards from course material.
+- [Research](https://talktofile.ai/research): Questions about research papers with source references.
+- [Business](https://talktofile.ai/business): Work through reports and spreadsheets.
+- [Legal documents](https://talktofile.ai/legal): Find clauses and obligations; not legal advice.
+
+## Guides
+
+- [Blog](https://talktofile.ai/blog/)
+- [PDF to flashcards](https://talktofile.ai/blog/how-to-turn-a-pdf-into-flashcards/)
+- [Working through a long report](https://talktofile.ai/blog/how-to-work-through-a-long-report-with-ai/)
+
+## Use and limitations
+
+Check generated answers, numbers and study cards against the original source. AI output can contain errors. Scans, handwriting, complex tables and figures may need manual review. Standard document processing uses session memory. Optional advanced PDF parsing sends selected pages to an external provider under the processing and retention terms shown in the app. Do not describe the service as error-free, offline, or guaranteeing zero third-party retention. Availability and usage limits are shown in the product.
+
+## Publisher
+
+- [MetaInsights BV](https://metainsights.eu/)
