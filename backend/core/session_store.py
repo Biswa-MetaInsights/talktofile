@@ -26,6 +26,8 @@ class DocumentData:
     # Ordered chapters/sections derived from raw_text: {index, id, title, start, end}
     # (start/end are char offsets into raw_text). Always at least one entry.
     chapters: list[dict] = field(default_factory=list)
+    # True when extracted text exceeded settings.max_document_chars and was cut.
+    truncated: bool = False
 
 
 @dataclass

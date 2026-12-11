@@ -5,7 +5,7 @@ Flashcards, translation, podcast script, slide generation, and URL ingestion.
 
 import logging
 import re
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from openai import AsyncOpenAI
 from pydantic import BaseModel
@@ -13,11 +13,27 @@ from typing import Literal
 from core.auth import get_current_user
 from core.session_store import session_store
 from core.config import get_settings
-from core.usage import log_usage, count_today
+from core.ratelimit import limiter
+from core.usage import log_usage, count_today, get_client_key, network_quota_error
 
 logger = logging.getLogger("talktofile.tools")
 
 router = APIRouter(prefix="/tools", tags=["tools"])
+
+
+def _charge_question(current_user: dict, client_key: str, detail: str) -> None:
+    """Enforce the per-network cap, then record one AI action against today's quota.
+
+    The per-account cap is checked by each endpoint first (its message varies);
+    this adds the network-wide cap that stops fresh guest accounts bypassing it.
+    """
+    message = network_quota_error(current_user, "question", client_key)
+    if message:
+        raise HTTPException(status_code=429, detail=message)
+    log_usage(
+        current_user["username"], "question", detail,
+        client_key=client_key, is_guest=bool(current_user.get("is_guest")),
+    )
 
 
 def _get_ready_session(session_id: str, username: str):
@@ -32,7 +48,7 @@ def _get_ready_session(session_id: str, username: str):
 # ── Flashcards ──────────────────────────────────────────────────────────────
 
 @router.post("/flashcards/{session_id}")
-async def get_flashcards(session_id: str, current_user: dict = Depends(get_current_user)):
+async def get_flashcards(session_id: str, current_user: dict = Depends(get_current_user), client_key: str = Depends(get_client_key)):
     username = current_user["username"]
     plan = current_user.get("plan", "free")
     session = _get_ready_session(session_id, username)
@@ -42,7 +58,7 @@ async def get_flashcards(session_id: str, current_user: dict = Depends(get_curre
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", "tool=flashcards")
+    _charge_question(current_user, client_key, "tool=flashcards")
 
     from agents.flashcard_agent import generate_flashcards
     cards = await generate_flashcards(session.documents)
@@ -60,6 +76,7 @@ async def translate_document(
     session_id: str,
     body: TranslateRequest,
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     username = current_user["username"]
     plan = current_user.get("plan", "free")
@@ -72,7 +89,7 @@ async def translate_document(
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", f"tool=translate lang={body.target_language}")
+    _charge_question(current_user, client_key, f"tool=translate lang={body.target_language}")
 
     from agents.translate_agent import translate_document as _translate
     result = await _translate(session.documents, body.target_language)
@@ -96,6 +113,7 @@ async def extend_podcast(
     session_id: str,
     body: ExtendPodcastRequest,
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     username = current_user["username"]
     plan = current_user.get("plan", "free")
@@ -108,7 +126,7 @@ async def extend_podcast(
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", "tool=podcast_extend")
+    _charge_question(current_user, client_key, "tool=podcast_extend")
 
     from agents.podcast_agent import extend_podcast as _extend
     new_lines = await _extend(session.documents, body.script, body.request, body.language, body.depth)
@@ -116,7 +134,7 @@ async def extend_podcast(
 
 
 @router.post("/podcast/{session_id}")
-async def generate_podcast(session_id: str, body: PodcastOptions, current_user: dict = Depends(get_current_user)):
+async def generate_podcast(session_id: str, body: PodcastOptions, current_user: dict = Depends(get_current_user), client_key: str = Depends(get_client_key)):
     username = current_user["username"]
     plan = current_user.get("plan", "free")
     session = _get_ready_session(session_id, username)
@@ -125,7 +143,7 @@ async def generate_podcast(session_id: str, body: PodcastOptions, current_user: 
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", "tool=podcast")
+    _charge_question(current_user, client_key, "tool=podcast")
 
     from agents.podcast_agent import generate_podcast as _podcast
     script = await _podcast(session.documents, body.language, body.depth)
@@ -143,6 +161,7 @@ async def generate_chart(
     session_id: str,
     body: ChartRequest,
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     username = current_user["username"]
     plan = current_user.get("plan", "free")
@@ -152,7 +171,7 @@ async def generate_chart(
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", f"tool=chart type={body.chart_type}")
+    _charge_question(current_user, client_key, f"tool=chart type={body.chart_type}")
 
     from agents.chart_agent import generate_chart as _chart, CHART_TYPES
     if body.chart_type not in CHART_TYPES:
@@ -181,7 +200,7 @@ def _slides_doc_title(session) -> str:
 
 
 @router.post("/slides/{session_id}")
-async def generate_slides(session_id: str, current_user: dict = Depends(get_current_user)):
+async def generate_slides(session_id: str, current_user: dict = Depends(get_current_user), client_key: str = Depends(get_client_key)):
     """Generate the slide deck and return its structured data (title, bullets,
     speaker notes per slide) so the frontend can render it inline — like a chat
     that produced a slide. The PPTX itself is only built on demand when the user
@@ -198,7 +217,7 @@ async def generate_slides(session_id: str, current_user: dict = Depends(get_curr
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", "tool=slides")
+    _charge_question(current_user, client_key, "tool=slides")
 
     from agents.slide_agent import generate_slides_data
     slides = await generate_slides_data(session.documents, plan)
@@ -226,6 +245,7 @@ async def refine_slides(
     session_id: str,
     body: SlidesRefineRequest,
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     """Apply a natural-language instruction to an existing deck (e.g. 'make slide 3
     shorter', 'add a slide on pricing') and return the updated deck. Counts against
@@ -244,7 +264,7 @@ async def refine_slides(
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", "tool=slides_refine")
+    _charge_question(current_user, client_key, "tool=slides_refine")
 
     from agents.slide_agent import refine_slides_data
     slides = await refine_slides_data(session.documents, body.slides, instruction, plan)
@@ -309,6 +329,7 @@ async def generate_summary_tool(
     session_id: str,
     body: SummaryRequest,
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     """Summarise a document, optionally scoped to specific chapters.
 
@@ -339,7 +360,7 @@ async def generate_summary_tool(
     limit = settings.daily_question_limit(plan)
     if count_today(username, "question") >= limit:
         raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
-    log_usage(username, "question", "tool=summary")
+    _charge_question(current_user, client_key, "tool=summary")
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
     from agents.analyst_agent import generate_summary
@@ -365,17 +386,37 @@ _MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Whisper's hard upload limit.
 
 
 @router.post("/transcribe")
+@limiter.limit("20/minute")
 async def transcribe_audio(
+    request: Request,
     audio: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     username = current_user["username"]
+    plan = current_user.get("plan", "free")
+    is_guest = bool(current_user.get("is_guest"))
 
-    content = await audio.read()
+    # Daily caps — Whisper is billed per minute, so this must not be open-ended.
+    limit = get_settings().daily_transcription_limit(plan)
+    if count_today(username, "transcribe") >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail=f"You've reached today's limit of {limit} voice dictations. Please type your question instead.",
+        )
+    message = network_quota_error(current_user, "transcribe", client_key)
+    if message:
+        raise HTTPException(status_code=429, detail=message)
+
+    content = await audio.read(_MAX_AUDIO_BYTES + 1)
     if not content:
         raise HTTPException(status_code=400, detail="No audio received.")
     if len(content) > _MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio is too long. Please keep dictation short.")
+
+    # Count the attempt before the paid call (same as the other AI tools), so
+    # failed or abandoned requests can't be used to get around the cap.
+    log_usage(username, "transcribe", f"bytes={len(content)}", client_key=client_key, is_guest=is_guest)
 
     # Whisper infers the audio format from the filename extension, so give it one
     # matching the recorded MIME type (default to webm — Chrome/Brave's default).
@@ -397,5 +438,4 @@ async def transcribe_audio(
             detail="An unexpected error occurred while transcribing your audio. Please try again.",
         )
 
-    log_usage(username, "transcribe", f"bytes={len(content)}")
     return {"text": (result.text or "").strip()}

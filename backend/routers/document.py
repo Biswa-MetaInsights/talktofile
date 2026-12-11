@@ -7,6 +7,7 @@ from core.auth import get_current_user, resolve_ws_user
 from core.session_store import session_store
 from core.config import get_settings
 from core.ratelimit import limiter
+from core.usage import get_client_key, network_quota_error
 from models.schemas import SessionInfo, DocumentInfo
 from agents.orchestrator import run_pipeline, PipelineStage
 from agents.chapters import public_chapters
@@ -59,6 +60,7 @@ async def upload_documents(
     files: list[UploadFile] = File(...),
     allow_cloud_parsing: bool = Form(False),
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     settings = get_settings()
     plan = current_user.get("plan", "free")
@@ -80,6 +82,10 @@ async def upload_documents(
                    else "Sign in or create an account for a higher daily upload limit.")
             ),
         )
+
+    network_message = network_quota_error(current_user, "upload", client_key)
+    if network_message:
+        raise HTTPException(status_code=429, detail=network_message)
 
     if len(files) > max_files:
         if plan == "free":
@@ -118,7 +124,10 @@ async def upload_documents(
     session._pending_filenames = filenames  # type: ignore[attr-defined]
 
     from core.usage import log_usage
-    log_usage(current_user["username"], "upload", f"{len(filenames)} file(s), plan={plan}")
+    log_usage(
+        current_user["username"], "upload", f"{len(filenames)} file(s), plan={plan}",
+        client_key=client_key, is_guest=bool(current_user.get("is_guest")),
+    )
 
     return {"session_id": session.session_id, "filenames": filenames, "status": "processing"}
 
@@ -154,11 +163,20 @@ async def process_document_ws(websocket: WebSocket, session_id: str):
         return
 
     # URL sessions have pre-loaded content; file sessions need binary data sent.
-    url_data: list[tuple[str, bytes]] | None = getattr(session, "_pending_url_data", None)
-    expected = getattr(session, "_pending_filenames", None) or []
-    if not url_data and not expected:
+    # The pending work is CONSUMED here, so each upload (counted once against
+    # the daily cap) can be processed exactly once. Re-opening this socket on a
+    # session that is processing or finished must not re-run the paid pipeline.
+    url_data: list[tuple[str, bytes]] | None = session.__dict__.pop("_pending_url_data", None)
+    expected: list[str] = session.__dict__.pop("_pending_filenames", None) or []
+    if session.ready or (not url_data and not expected):
         await websocket.close(code=4000)
         return
+
+    def _restore_pending() -> None:
+        # Nothing has been spent yet (bytes never arrived) — let the client retry.
+        if url_data:
+            session._pending_url_data = url_data  # type: ignore[attr-defined]
+        session._pending_filenames = expected  # type: ignore[attr-defined]
 
     await websocket.accept(subprotocol=ws_subprotocol(websocket))
 
@@ -181,10 +199,12 @@ async def process_document_ws(websocket: WebSocket, session_id: str):
                     return
                 files.append((name, data))
         except asyncio.TimeoutError:
+            _restore_pending()
             await websocket.send_json({"stage": "error", "message": "Timeout waiting for file upload"})
             await websocket.close()
             return
         except WebSocketDisconnect:
+            _restore_pending()
             return
 
     async def on_progress(stage: PipelineStage, message: str):
@@ -203,6 +223,7 @@ async def process_document_ws(websocket: WebSocket, session_id: str):
                     "original_language": d.original_language,
                     "summary": d.summary,
                     "chapters": public_chapters(d.chapters),
+                    "truncated": d.truncated,
                 }
                 for d in session.documents
             ],
@@ -426,24 +447,29 @@ async def _fetch_youtube_transcript(video_id: str) -> tuple[str, str]:
         )
 
 
-async def _fetch_webpage_text(url: str) -> tuple[str, str]:
-    import httpx
+async def _fetch_webpage_text(url: str, max_bytes: int) -> tuple[str, str]:
+    """Fetch a public web page (SSRF-safe, size-capped) and return (text, filename)."""
     from bs4 import BeautifulSoup
+    from core.url_fetch import fetch_public_url, UnsafeURLError, ResponseTooLargeError, FetchError
+
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
-            resp = await client.get(url, headers={"User-Agent": "Talktofile/1.0 (+https://talktofile.com)"})
-            resp.raise_for_status()
-            content_type = resp.headers.get("content-type", "")
-            if "text/html" not in content_type and "text/plain" not in content_type:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Only HTML web pages can be fetched. PDFs and other file types must be uploaded directly.",
-                )
-            html = resp.text
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=422, detail=f"Could not fetch URL (HTTP {exc.response.status_code}).")
-    except httpx.RequestError:
-        raise HTTPException(status_code=422, detail="Could not reach that URL. Check the address and try again.")
+        result = await fetch_public_url(url, max_bytes=max_bytes)
+    except UnsafeURLError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ResponseTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+    except FetchError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    if result.status_code >= 400:
+        raise HTTPException(status_code=422, detail=f"Could not fetch URL (HTTP {result.status_code}).")
+    content_type = result.content_type
+    if "text/html" not in content_type and "text/plain" not in content_type:
+        raise HTTPException(
+            status_code=422,
+            detail="Only HTML web pages can be fetched. PDFs and other file types must be uploaded directly.",
+        )
+    html = result.text
 
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "noscript", "nav", "footer", "header", "aside"]):
@@ -469,6 +495,7 @@ async def ingest_url(
     request: Request,
     body: URLIngestRequest,
     current_user: dict = Depends(get_current_user),
+    client_key: str = Depends(get_client_key),
 ):
     url = body.url.strip()
     if not url.startswith(("http://", "https://")):
@@ -480,12 +507,16 @@ async def ingest_url(
     upload_limit = settings.daily_upload_limit(plan)
     if count_today(current_user["username"], "upload") >= upload_limit:
         raise HTTPException(status_code=429, detail="Daily upload limit reached.")
+    network_message = network_quota_error(current_user, "upload", client_key)
+    if network_message:
+        raise HTTPException(status_code=429, detail=network_message)
 
     video_id = _extract_video_id(url)
     if video_id:
         text, filename = await _fetch_youtube_transcript(video_id)
     else:
-        text, filename = await _fetch_webpage_text(url)
+        _, max_mb = settings.limits_for_plan(plan)
+        text, filename = await _fetch_webpage_text(url, max_mb * 1024 * 1024)
 
     if len(text.strip()) < 100:
         raise HTTPException(
@@ -498,5 +529,8 @@ async def ingest_url(
     session._pending_url_data = [(filename, text.encode("utf-8"))]  # type: ignore[attr-defined]
     session._pending_filenames = [filename]  # type: ignore[attr-defined]
 
-    log_usage(current_user["username"], "upload", f"url={url[:80]}, plan={plan}")
+    log_usage(
+        current_user["username"], "upload", f"url={url[:80]}, plan={plan}",
+        client_key=client_key, is_guest=bool(current_user.get("is_guest")),
+    )
     return {"session_id": session.session_id, "filenames": [filename], "status": "processing"}

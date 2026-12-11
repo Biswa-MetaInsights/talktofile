@@ -179,6 +179,12 @@ async def _analyse_into_document(
             raise NoReadableTextError("No readable text could be recovered from this PDF, including with OCR.")
     else:
         raw_text = await asyncio.to_thread(extract_text_from_file, filename, content)
+    # Bound what gets chunked, embedded and held in memory. Compressed formats
+    # (docx/xlsx/pptx) can expand far beyond their upload size.
+    max_chars = get_settings().max_document_chars
+    truncated = len(raw_text) > max_chars
+    if truncated:
+        raw_text = raw_text[:max_chars]
     # Skip language detection for code/markup/data files — it's unreliable there.
     if ext in CODE_LIKE_EXTS:
         lang_code = "en"
@@ -198,6 +204,7 @@ async def _analyse_into_document(
         # bypass retrieval and expose only its first 12,000 characters to Q&A.
         is_tabular=ext in TABULAR_EXTS,
         chapters=segment_into_chapters(raw_text),
+        truncated=truncated,
     )
 
 
@@ -239,6 +246,12 @@ async def run_pipeline(
                     "after extraction and OCR; continuing with the rest.",
                 )
                 continue
+            if doc.truncated:
+                await on_progress(
+                    PipelineStage.EXTRACTING,
+                    f"{label}'{filename}' is very long — only the first "
+                    f"{get_settings().max_document_chars:,} characters were indexed.",
+                )
             documents.append(doc)
 
         session.skipped_files = skipped

@@ -38,6 +38,8 @@ async def chat_ws(websocket: WebSocket, session_id: str):
         return
 
     username = user["username"]
+    from core.usage import ws_client_key
+    client_key = ws_client_key(websocket)
     persona = user.get("persona")
     plan = user.get("plan", "free")
 
@@ -75,7 +77,7 @@ async def chat_ws(websocket: WebSocket, session_id: str):
                 continue
 
             # Daily cost cap — reject before spending an OpenAI call.
-            from core.usage import log_usage, count_today
+            from core.usage import log_usage, count_today, network_quota_error
             limit = get_settings().daily_question_limit(plan)
             if count_today(username, "question") >= limit:
                 await websocket.send_json({
@@ -89,7 +91,15 @@ async def chat_ws(websocket: WebSocket, session_id: str):
                 })
                 continue
 
-            log_usage(username, "question", f"q_len={len(question)}, docs={len(session.documents)}")
+            network_message = network_quota_error(user, "question", client_key)
+            if network_message:
+                await websocket.send_json({"type": "limit", "content": network_message})
+                continue
+
+            log_usage(
+                username, "question", f"q_len={len(question)}, docs={len(session.documents)}",
+                client_key=client_key, is_guest=bool(user.get("is_guest")),
+            )
 
             # Guard check
             is_safe, rejection = await guard_check(question)

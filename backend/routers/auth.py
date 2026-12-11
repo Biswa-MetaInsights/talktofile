@@ -47,7 +47,7 @@ def _token_response(user: dict) -> TokenResponse:
 
 
 @router.post("/guest", response_model=TokenResponse)
-@limiter.limit("30/minute")
+@limiter.limit("30/minute;200/day")
 async def guest(request: Request):
     """Issue an ephemeral free-tier guest account so the home page works immediately."""
     return _token_response(create_guest())

@@ -5,7 +5,7 @@ Sessions remain memory-only by design (privacy).
 """
 
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Text, DateTime, ForeignKey
+from sqlalchemy import Boolean, String, Integer, Text, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from core.db import Base
 
@@ -109,6 +109,9 @@ class UsageEvent(Base):
     username: Mapped[str] = mapped_column(String(60), default="", index=True)
     event_type: Mapped[str] = mapped_column(String(30), nullable=False, index=True)  # upload|question
     detail: Mapped[str] = mapped_column(String(255), default="")  # e.g. "compare, 2 files" / "q_len=42"
+    # Keyed hash of the client IP (never the raw IP) for per-network daily caps.
+    client_key: Mapped[str] = mapped_column(String(32), default="", index=True)
+    is_guest: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
 
 
