@@ -347,6 +347,61 @@ async def generate_summary_tool(
     return {"summary": summary, "scope": {"filename": doc.filename, "chapter_ids": body.chapter_ids}}
 
 
+# ── Structured extraction (integrations) ──────────────────────────────────────
+# Schema in, JSON out: each field returns value + verbatim quote + verified flag
+# (quote found in the extracted text). Used by the ERP gateway for record checks,
+# approver briefs and obligations. Charged against the daily question limit.
+
+class ExtractField(BaseModel):
+    name: str
+    type: str = "string"
+    description: str = ""
+
+
+class ExtractRequest(BaseModel):
+    fields: list[ExtractField]
+    filename: str | None = None
+    provider: Literal["openai", "anthropic"] | None = None
+
+
+@router.post("/extract/{session_id}")
+async def extract_tool(
+    session_id: str,
+    body: ExtractRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    username = current_user["username"]
+    plan = current_user.get("plan", "free")
+    session = _get_ready_session(session_id, username)
+    if body.filename:
+        doc = next((d for d in session.documents if d.filename == body.filename), None)
+        if doc is None:
+            raise HTTPException(status_code=404, detail=f"'{body.filename}' is not part of this session.")
+    else:
+        doc = session.documents[0]
+    if not doc.raw_text.strip():
+        raise HTTPException(status_code=400, detail="The document has no readable text.")
+
+    from agents.extract_agent import ExtractError, extract_fields, validate_fields
+    try:
+        fields = validate_fields([f.model_dump() for f in body.fields])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    settings = get_settings()
+    if count_today(username, "question") >= settings.daily_question_limit(plan):
+        raise HTTPException(status_code=429, detail="Daily limit reached. Please try again tomorrow.")
+    log_usage(username, "question", f"tool=extract fields={len(fields)} provider={body.provider or settings.extract_provider}")
+
+    try:
+        result = await extract_fields(fields, doc.raw_text, settings, body.provider)
+    except ExtractError as exc:
+        logger.warning("extract failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Extraction failed. Please try again.") from None
+    result["filename"] = doc.filename
+    return result
+
+
 # ── Voice transcription (Whisper) — ACTIVE ─────────────────────────────────────
 # Speech-to-text for the dictation mic in the chat inputs. The browser records
 # audio and posts it here; we transcribe it with OpenAI Whisper and return text.

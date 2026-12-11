@@ -226,6 +226,7 @@ All routes are under `/api`. Routers: `auth`, `document`, `chat`, `feedback` (se
 | `analyst_agent.py` | Chunks text, embeds, builds the FAISS index, writes the summary, and generates suggested questions. |
 | `sage_agent.py` | The answering assistant — retrieves relevant chunks and answers from document content only. |
 | `guard_agent.py` | Rejects out-of-scope / unsafe questions (`guard_reject`). |
+| `extract_agent.py` | Structured extraction for integrations (`POST /tools/extract/{id}`, used by the ERP gateway): field schema in, `{value, quote, verified}` per field out. Runs on the session's **already-extracted text** (so OCR/tables apply), and `verified` is true only if the quote is found in that text. Provider is `EXTRACT_PROVIDER` (OpenAI by default; `anthropic` needs `ANTHROPIC_API_KEY`) — models in `core/config.py`. Charged against the daily question limit. |
 | `persona_agent.py` | Optional Pro personalization of the assistant for a user's domain. Its output is prepended verbatim to the answering prompt, so the generator is told **not to name the assistant** — see the naming rule under *What Is Talktofile?* |
 
 **Config & limits** (`core/config.py`): plan tiers, per-day usage caps (cost control against the

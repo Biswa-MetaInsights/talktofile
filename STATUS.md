@@ -37,6 +37,8 @@ ERP integrations (Odoo, Teamleader, Sage) live in the separate
 `talktofile-erp-integration` repo and call this backend through a gateway on the
 same VM. Caddy already routes `erp.<DOMAIN>` to it (`frontend/Caddyfile`); the
 gateway itself is not deployed yet. See that repo's `deploy/DEPLOY.md`.
+`POST /api/tools/extract/{id}` (structured fields with verified quotes, OpenAI or
+Claude) is built for them; model choice awaits the 20-document comparison in that repo.
 
 ---
 

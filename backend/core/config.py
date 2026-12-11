@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     llamaparse_monthly_credit_limit: int = Field(default=9000, ge=0, le=9000)
     llamaparse_budget_db: str = "var/parse_budget.sqlite3"
 
+    # Structured extraction (/tools/extract, used by the ERP integrations).
+    # Runs on the already-extracted session text; charged like a question.
+    extract_provider: Literal["openai", "anthropic"] = "openai"
+    extract_openai_model: str = "gpt-4o-mini"
+    extract_anthropic_model: str = "claude-haiku-5-5"
+    anthropic_api_key: str = ""
+    extract_max_chars: int = Field(default=60000, ge=1000, le=400000)
+
     @property
     def cloud_pdf_available(self) -> bool:
         return bool(self.llamaparse_enabled and self.llama_cloud_api_key.strip()
