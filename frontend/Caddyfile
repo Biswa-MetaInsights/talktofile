@@ -65,3 +65,15 @@
 www.{$DOMAIN:localhost} {
 	redir https://{$DOMAIN:localhost}{uri} permanent
 }
+
+# ERP gateway (separate repo: talktofile-erp-integration). Its container joins
+# talktofile-network as "erp-gateway"; until it runs, only this host returns 502.
+# Needs a DNS A record for erp.<DOMAIN> pointing at this box.
+erp.{$DOMAIN:localhost} {
+	reverse_proxy erp-gateway:8000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}
