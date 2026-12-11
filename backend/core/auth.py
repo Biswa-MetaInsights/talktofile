@@ -308,14 +308,17 @@ def create_access_token(data: dict) -> str:
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 
-def decode_token_username(token: str) -> Optional[str]:
-    """Decode a JWT and return the 'sub' username, or None if invalid."""
+def _decode_app_token(token: str) -> dict:
     settings = get_settings()
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
-        return payload.get("sub")
+        return jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
     except JWTError:
-        return None
+        return {}
+
+
+def decode_token_username(token: str) -> Optional[str]:
+    """Decode a JWT and return the 'sub' username, or None if invalid."""
+    return _decode_app_token(token).get("sub")
 
 
 def resolve_ws_user(token: str) -> Optional[dict]:
@@ -350,14 +353,18 @@ def resolve_ws_user(token: str) -> Optional[dict]:
         finally:
             db.close()
 
-    username = decode_token_username(token)
+    payload = _decode_app_token(token)
+    username = payload.get("sub")
     if not username:
         return None
     if username in _guests:
         return _guests[username]
     db = SessionLocal()
     try:
-        return get_user(db, username)
+        user = get_user(db, username)
+        if user and payload.get("lti") is True:
+            user["lti"] = True
+        return user
     finally:
         db.close()
 
@@ -419,11 +426,14 @@ def get_current_user(
                 return user
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
-    username = decode_token_username(credentials.credentials)
+    payload = _decode_app_token(credentials.credentials)
+    username = payload.get("sub")
     user = get_user(db, username) if username else None
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
         )
+    if payload.get("lti") is True:
+        user["lti"] = True
     return user

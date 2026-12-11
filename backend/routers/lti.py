@@ -9,7 +9,7 @@ import json
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -33,6 +33,11 @@ LTI_CONTEXT = "https://purl.imsglobal.org/spec/lti/claim/context"
 LTI_ROLES = "https://purl.imsglobal.org/spec/lti/claim/roles"
 RESOURCE_LINK = "https://purl.imsglobal.org/spec/lti/claim/resource_link"
 STATE_COOKIE = "ttf_lti_txn"
+TRANSACTION_TTL = 600
+# Deployment currently runs one worker, as required by the document-session store.
+# Use a shared atomic TTL store here before enabling multiple backend workers.
+_transactions: dict[str, float] = {}
+MAX_TRANSACTIONS = 10_000
 
 
 def _platforms() -> list[dict]:
@@ -48,23 +53,44 @@ def _platforms() -> list[dict]:
     return [p for p in entries if isinstance(p, dict)]
 
 
-def _find_platform(issuer: str, client_id: str) -> dict:
-    for platform in _platforms():
-        if platform.get("issuer") == issuer and platform.get("client_id") == client_id:
-            return platform
-    raise HTTPException(401, "This learning platform is not registered")
+def _find_platform(issuer: str, client_id: str | None) -> dict:
+    matches = [p for p in _platforms() if p.get("issuer") == issuer
+               and (client_id is None or p.get("client_id") == client_id)]
+    if not matches:
+        raise HTTPException(401, "This learning platform is not registered")
+    if len(matches) != 1:
+        raise HTTPException(400, "A client_id is required to identify this LMS registration")
+    platform = matches[0]
+    if not isinstance(platform.get("client_id"), str) or not platform["client_id"]:
+        raise HTTPException(503, "Registered LMS has no client ID")
+    deployments = platform.get("deployment_ids")
+    if not isinstance(deployments, list) or not deployments or not all(
+        isinstance(item, str) and item for item in deployments
+    ):
+        raise HTTPException(503, "Register at least one LMS deployment ID before launch")
+    return platform
 
 
-def _transaction_token(state: str, nonce: str) -> str:
+def _transaction_token(state: str, nonce: str, platform: dict, target: str,
+                       deployment_hint: str | None) -> str:
     settings = get_settings()
+    now = time.time()
+    for expired in [key for key, expiry in _transactions.items() if expiry <= now]:
+        _transactions.pop(expired, None)
+    if len(_transactions) >= MAX_TRANSACTIONS:
+        raise HTTPException(503, "Too many pending LMS logins; try again shortly")
+    _transactions[state] = now + TRANSACTION_TTL
     return jwt.encode(
-        {"state": state, "nonce": nonce, "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
+        {"purpose": "lti-login", "state": state, "nonce": nonce,
+         "platform_issuer": platform["issuer"], "client_id": platform["client_id"],
+         "target": target, "deployment_hint": deployment_hint,
+         "exp": datetime.now(timezone.utc) + timedelta(seconds=TRANSACTION_TTL)},
         settings.secret_key,
         algorithm=settings.algorithm,
     )
 
 
-def _validate_transaction(state: str, cookie: str | None) -> str:
+def _validate_transaction(state: str, cookie: str | None) -> dict:
     if not state or not cookie:
         raise HTTPException(400, "Missing LTI login state")
     settings = get_settings()
@@ -72,9 +98,11 @@ def _validate_transaction(state: str, cookie: str | None) -> str:
         saved = jwt.decode(cookie, settings.secret_key, algorithms=[settings.algorithm])
     except JWTError as exc:
         raise HTTPException(400, "LTI login state expired; relaunch from your LMS") from exc
-    if not secrets.compare_digest(str(saved.get("state", "")), state):
+    if saved.get("purpose") != "lti-login" or not secrets.compare_digest(str(saved.get("state", "")), state):
         raise HTTPException(400, "LTI login state did not match")
-    return str(saved.get("nonce", ""))
+    if _transactions.get(state, 0) <= time.time():
+        raise HTTPException(400, "LTI login expired or was already used; relaunch from your LMS")
+    return saved
 
 
 async def _jwks(platform: dict) -> dict:
@@ -98,16 +126,18 @@ async def initiate_login(
     iss: str,
     login_hint: str,
     target_link_uri: str,
-    client_id: str,
+    client_id: str | None = None,
     lti_message_hint: str | None = None,
     lti_deployment_id: str | None = None,
 ):
     """OIDC third-party initiated login endpoint used by LTI 1.3 platforms."""
     platform = _find_platform(iss, client_id)
+    client_id = platform["client_id"]
     if target_link_uri not in platform.get("target_link_uris", []):
         raise HTTPException(400, "Target link URI is not registered")
     auth_url = platform.get("authorization_url", "")
-    if not auth_url.startswith("https://"):
+    auth_parts = urlsplit(auth_url)
+    if auth_parts.scheme != "https" or not auth_parts.netloc or auth_parts.fragment:
         raise HTTPException(503, "Registered LMS has no valid HTTPS authorization URL")
 
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -126,14 +156,17 @@ async def initiate_login(
     if lti_message_hint:
         params["lti_message_hint"] = lti_message_hint
     if lti_deployment_id:
-        allowed = platform.get("deployment_ids", [])
-        if allowed and lti_deployment_id not in allowed:
+        if lti_deployment_id not in platform["deployment_ids"]:
             raise HTTPException(401, "LTI deployment is not registered")
         params["lti_deployment_id"] = lti_deployment_id
 
-    response = RedirectResponse(f"{auth_url}?{urlencode(params)}", status_code=302)
+    query = dict(parse_qsl(auth_parts.query, keep_blank_values=True))
+    query.update(params)
+    auth_redirect = urlunsplit(auth_parts._replace(query=urlencode(query)))
+    response = RedirectResponse(auth_redirect, status_code=302)
     response.set_cookie(
-        STATE_COOKIE, _transaction_token(state, nonce), max_age=600, httponly=True,
+        STATE_COOKIE, _transaction_token(state, nonce, platform, target_link_uri, lti_deployment_id),
+        max_age=TRANSACTION_TTL, httponly=True,
         secure=True, samesite="none", path="/api/lti",
     )
     return response
@@ -144,7 +177,7 @@ async def initiate_login_form(
     iss: str = Form(...),
     login_hint: str = Form(...),
     target_link_uri: str = Form(...),
-    client_id: str = Form(...),
+    client_id: str | None = Form(None),
     lti_message_hint: str | None = Form(None),
     lti_deployment_id: str | None = Form(None),
 ):
@@ -166,26 +199,20 @@ async def launch(
     state: str = Form(...),
 ):
     """Validate the platform's signed LTI resource-link launch and start app session."""
-    nonce = _validate_transaction(state, request.cookies.get(STATE_COOKIE))
+    transaction = _validate_transaction(state, request.cookies.get(STATE_COOKIE))
+    issuer, client_id = transaction["platform_issuer"], transaction["client_id"]
+    platform = _find_platform(issuer, client_id)
     try:
         header = jwt.get_unverified_header(id_token)
-        untrusted = jwt.get_unverified_claims(id_token)
     except JWTError as exc:
         raise HTTPException(400, "Malformed LTI launch token") from exc
-
-    issuer = untrusted.get(ISSUER)
-    client_id = untrusted.get("aud")
-    if isinstance(client_id, list):
-        client_id = untrusted.get("azp") if len(client_id) > 1 else client_id[0]
-    if not isinstance(issuer, str) or not isinstance(client_id, str):
-        raise HTTPException(401, "LTI launch is missing issuer or audience")
-    platform = _find_platform(issuer, client_id)
 
     kid = header.get("kid")
     if not kid or header.get("alg") not in ("RS256", "RS384", "RS512"):
         raise HTTPException(401, "Unsupported LMS signing key")
     jwks = await _jwks(platform)
-    key = next((item for item in jwks["keys"] if item.get("kid") == kid and item.get("kty") == "RSA"), None)
+    key = next((item for item in jwks["keys"] if isinstance(item, dict)
+                and item.get("kid") == kid and item.get("kty") == "RSA"), None)
     if not key:
         raise HTTPException(401, "LMS signing key was not found")
 
@@ -196,25 +223,48 @@ async def launch(
             algorithms=[header["alg"]],
             audience=client_id,
             issuer=issuer,
-            options={"verify_at_hash": False},
+            options={"verify_at_hash": False, "require_exp": True, "require_iat": True,
+                     "require_iss": True, "require_aud": True, "require_sub": True},
         )
     except JWTError as exc:
         raise HTTPException(401, "LTI launch signature or claims are invalid") from exc
 
-    if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+    audience = claims.get("aud")
+    if not ((isinstance(audience, str) and audience == client_id) or
+            (isinstance(audience, list) and audience and client_id in audience
+             and all(isinstance(item, str) and item for item in audience))):
+        raise HTTPException(401, "LTI launch audience is invalid")
+    if ((isinstance(audience, list) and len(audience) > 1) or "azp" in claims) and claims.get("azp") != client_id:
+        raise HTTPException(401, "LTI authorized party did not match")
+    issued, expires = claims["iat"], claims["exp"]
+    if (type(issued) not in (int, float) or type(expires) not in (int, float)
+            or issued > time.time() + 60 or issued >= expires):
+        raise HTTPException(401, "LTI launch timestamps are invalid")
+    if not secrets.compare_digest(str(claims.get("nonce", "")), transaction["nonce"]):
         raise HTTPException(401, "LTI launch nonce did not match")
     if claims.get(LTI_MESSAGE) != "LtiResourceLinkRequest" or claims.get(LTI_VERSION) != "1.3.0":
         raise HTTPException(400, "Only LTI 1.3 resource-link launches are supported")
-    if claims.get(LTI_TARGET) not in platform.get("target_link_uris", []):
+    if (claims.get(LTI_TARGET) != transaction["target"]
+            or claims.get(LTI_TARGET) not in platform.get("target_link_uris", [])):
         raise HTTPException(401, "LTI target link URI is not registered")
     deployment = claims.get(LTI_DEPLOYMENT)
     configured_deployments = platform.get("deployment_ids", [])
-    if not isinstance(deployment, str) or (configured_deployments and deployment not in configured_deployments):
+    if (not isinstance(deployment, str) or deployment not in configured_deployments
+            or (transaction.get("deployment_hint") and deployment != transaction["deployment_hint"])):
         raise HTTPException(401, "LTI deployment is not registered")
+    resource = claims.get(RESOURCE_LINK)
+    roles = claims.get(LTI_ROLES)
+    if not isinstance(resource, dict) or not isinstance(resource.get("id"), str) or not resource["id"]:
+        raise HTTPException(400, "LTI resource link ID is required")
+    if not isinstance(roles, list) or not all(isinstance(role, str) and role for role in roles):
+        raise HTTPException(400, "LTI roles must be an array of role URIs")
 
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject:
         raise HTTPException(400, "Anonymous LTI launches are not supported")
+    # Consume atomically after signature/claim checks, before provisioning a user.
+    if _transactions.pop(state, 0) <= time.time():
+        raise HTTPException(400, "LTI login expired or was already used; relaunch from your LMS")
     tenant_key = hashlib.sha256(f"{issuer}|{deployment}|{subject}".encode()).hexdigest()[:32]
     username = f"lti_{tenant_key}"
     email = str(claims.get("email") or "")[:200]
@@ -251,7 +301,9 @@ async def launch(
     )
     frontend_url = get_settings().lti_frontend_url.rstrip("/")
     response = RedirectResponse(f"{frontend_url}/#lti_token={token}", status_code=303)
-    response.delete_cookie(STATE_COOKIE, path="/api/lti")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.delete_cookie(STATE_COOKIE, path="/api/lti", secure=True, httponly=True, samesite="none")
     return response
 
 

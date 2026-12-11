@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useRef, ReactNode } fro
 import { authApi, setAuthToken, setUnauthorizedHandler } from '../api/client'
 import { supabase, SUPABASE_ENABLED } from '../lib/supabase'
 import { identifyUser, track, resetAnalytics } from '../lib/analytics'
+import { clearAuthToken, endLtiSession, isLtiSession, readAuthToken, startLtiSession, writeAuthToken } from '../lib/authStorage'
 import type { User, UserProfile } from '../types'
 
 // Supabase provider ids. 'azure' is Microsoft's, 'linkedin_oidc' is LinkedIn's
@@ -37,8 +38,6 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
-const TOKEN_KEY = 'ttf_token'
-const LTI_SESSION_KEY = 'ttf_lti_session'
 
 // The LMS launch carries the short-lived app token in the URL fragment. Fragments
 // are not sent to the backend or included in HTTP referrers. Consume it once before
@@ -47,18 +46,17 @@ if (typeof window !== 'undefined') {
   const fragment = new URLSearchParams(window.location.hash.slice(1))
   const ltiToken = fragment.get('lti_token')
   if (ltiToken) {
-    localStorage.setItem(TOKEN_KEY, ltiToken)
-    sessionStorage.setItem(LTI_SESSION_KEY, '1')
+    startLtiSession(ltiToken)
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
   }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const ltiSession = typeof window !== 'undefined' && sessionStorage.getItem(LTI_SESSION_KEY) === '1'
+  const [ltiSession, setLtiSession] = useState(() => typeof window !== 'undefined' && isLtiSession())
   return SUPABASE_ENABLED && !ltiSession ? (
     <SupabaseAuthProvider>{children}</SupabaseAuthProvider>
   ) : (
-    <LegacyAuthProvider>{children}</LegacyAuthProvider>
+    <LegacyAuthProvider key={ltiSession ? 'lti' : 'legacy'} onLtiExit={() => setLtiSession(false)}>{children}</LegacyAuthProvider>
   )
 }
 
@@ -240,9 +238,10 @@ function readResetToken(): string | null {
   try { return new URLSearchParams(window.location.search).get('token') } catch { return null }
 }
 
-function LegacyAuthProvider({ children }: { children: ReactNode }) {
+function LegacyAuthProvider({ children, onLtiExit }: { children: ReactNode; onLtiExit: () => void }) {
+  const ltiMode = useRef(isLtiSession()).current
   const [user, setUser] = useState<User | null>(null)
-  const [token, setToken] = useState<string | null>(localStorage.getItem(TOKEN_KEY))
+  const [token, setToken] = useState<string | null>(() => readAuthToken())
   const [isLoading, setIsLoading] = useState(true)
   // Reset token carried in from the email link → drives recoveryMode.
   const [resetToken, setResetToken] = useState<string | null>(() => readResetToken())
@@ -253,9 +252,17 @@ function LegacyAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => { userRef.current = user }, [user])
 
   const applyToken = (accessToken: string) => {
-    localStorage.setItem(TOKEN_KEY, accessToken)
+    // A refresh may finish after LMS logout; it must not replace the standalone login.
+    if (ltiMode && !isLtiSession()) return
+    writeAuthToken(accessToken)
     setAuthToken(accessToken)
     setToken(accessToken)
+  }
+
+  const exitLti = () => {
+    endLtiSession()
+    setAuthToken(null)
+    onLtiExit()
   }
 
   // Graceful handling of an expired/invalid token (a 401 on an authed request).
@@ -268,8 +275,12 @@ function LegacyAuthProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler(() => {
       if (handlingRef.current) return
       handlingRef.current = true
+      if (ltiMode) {
+        exitLti()
+        return
+      }
       const wasSignedIn = !!userRef.current && !userRef.current.is_guest
-      localStorage.removeItem(TOKEN_KEY)
+      clearAuthToken()
       setAuthToken(null)
       setToken(null)
       authApi.guest()
@@ -306,7 +317,7 @@ function LegacyAuthProvider({ children }: { children: ReactNode }) {
       } catch { /* surfaced as a retryable error in the UI */ }
     }
 
-    const stored = localStorage.getItem(TOKEN_KEY)
+    const stored = readAuthToken()
     if (stored) {
       setAuthToken(stored)
       authApi.me()
@@ -318,12 +329,15 @@ function LegacyAuthProvider({ children }: { children: ReactNode }) {
           })
         })
         .catch(async () => {
-          localStorage.removeItem(TOKEN_KEY)
+          if (cancelled) return
+          if (ltiMode) { exitLti(); return }
+          clearAuthToken()
           setToken(null)
           await startGuest()
         })
         .finally(() => !cancelled && setIsLoading(false))
     } else {
+      if (ltiMode) { exitLti(); return }
       startGuest().finally(() => !cancelled && setIsLoading(false))
     }
 
@@ -357,8 +371,8 @@ function LegacyAuthProvider({ children }: { children: ReactNode }) {
   }
 
   const logout = () => {
-    sessionStorage.removeItem(LTI_SESSION_KEY)
-    localStorage.removeItem(TOKEN_KEY)
+    if (ltiMode) { exitLti(); return }
+    clearAuthToken()
     setAuthToken(null)
     setToken(null)
     setUser(null)
