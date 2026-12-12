@@ -285,7 +285,7 @@ export default function TranslateView({ session, onSwitchMode, engagedModes, onA
             </div>
           </div>
         }
-        notice={!supported && showUnsupported ? 'Translation covers text only. Images, charts, and scanned pages cannot be translated.' : undefined}
+        notice={!supported && showUnsupported ? 'Translation uses recovered document text, including OCR. Image details without recovered text are unavailable.' : undefined}
         proceedButton={
           <span className="flex-shrink-0 inline-flex">
             <button
