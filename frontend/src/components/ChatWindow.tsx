@@ -656,8 +656,8 @@ export default function ChatWindow({ session, onReset, initialPrompt, activeMode
 
         {/* Follow-up suggestions — shown inline in the flow after the latest Sage answer */}
         {(() => {
-          const lastSage = [...messages].reverse().find((m) => m.role === 'assistant' && !m.isPeriodicFeedback && !m.isGuardReject && m.followups?.length)
-          if (!lastSage?.followups || isTyping) return null
+          const lastSage = [...messages].reverse().find((m) => m.role === 'assistant' && !m.isPeriodicFeedback)
+          if (!lastSage?.followups?.length || lastSage.isGuardReject || isTyping) return null
           return (
             <div>
               <div className="flex items-center gap-1.5 mb-2">

@@ -17,6 +17,8 @@ predate this convention and are longer than it allows; leave them as they are.
 
 ---
 
+### 2026-12-12 — Ground suggested questions in original-file quotes and independent answerability checks; enforce document-only answers and hide stale follow-ups.
+
 ### 2026-12-11 — Security/cost hardening: SSRF-safe, size-capped URL fetching; per-network daily caps (guest re-minting no longer resets limits); processing socket runs once per upload; dictation capped; real client IPs behind Caddy.
 
 ### 2026-12-09 — Deployed local PDF table extraction and OCR; optional EU LlamaParse stays disabled pending a key and live validation.

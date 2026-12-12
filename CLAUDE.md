@@ -224,7 +224,7 @@ All routes are under `/api`. Routers: `auth`, `document`, `chat`, `feedback` (se
 | `chapters.py` | **Not an agent — a pure helper.** `segment_into_chapters(raw_text)` returns ordered `{index, id("ch1"…), title, start, end}` **char offsets** into `raw_text` (no text is duplicated), by heading heuristics with a `[Page N]`/`[Slide N]` fallback — **no model call**. `public_chapters` strips offsets for the API; `chapters_text` concatenates selected chapters (empty/unknown ids → whole doc). |
 | `lingua_agent.py` | Detects document language (skipped for code/markup/data files). |
 | `analyst_agent.py` | Chunks text, embeds, builds the FAISS index, writes the summary, and generates suggested questions. |
-| `sage_agent.py` | The answering assistant — retrieves relevant chunks and answers from document content only. |
+| `sage_agent.py` | The answering assistant — retrieves relevant chunks and answers strictly from document content only, including recovered OCR and tables; missing details stay missing, with no unsolicited outside advice. |
 | `guard_agent.py` | Rejects out-of-scope / unsafe questions (`guard_reject`). |
 | `persona_agent.py` | Optional Pro personalization of the assistant for a user's domain. Its output is prepended verbatim to the answering prompt, so the generator is told **not to name the assistant** — see the naming rule under *What Is Talktofile?* |
 
@@ -241,6 +241,8 @@ user URL directly. Extracted text per document is capped at `max_document_chars`
 extracted document content is **not** written to disk. Optional LlamaParse sends
 selected pages to an external provider with separate retention; see `docs/PDF_PARSING.md`.
 The persistent parse-budget volume holds credit counters only.
+
+**Suggested questions** (`agents/analyst_agent.py`): starter, multi-file and follow-up suggestions use original file text, never summaries or prior answers as evidence. Each candidate needs verbatim source quotes and an independent answerability check. Return fewer questions or none on insufficient evidence or errors; never add generic fallbacks. Removing a file clears stale suggestions.
 
 **Auth** (`core/auth.py`, `core/supabase_auth.py`): legacy custom JWT by default. If
 `SUPABASE_JWT_SECRET` is set, the backend verifies Supabase-issued JWTs instead. See
