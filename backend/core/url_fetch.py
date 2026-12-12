@@ -186,9 +186,13 @@ async def fetch_public_url(
             finally:
                 await response.aclose()
 
-            # Reuse httpx's charset handling (Content-Type charset, then detection).
+            # aiter_bytes() already decoded Content-Encoding (e.g. gzip).
+            # Keep only Content-Type for charset handling, or httpx would try
+            # to decompress the already-decoded body a second time.
             decoded = httpx.Response(
-                response.status_code, headers=response.headers, content=bytes(body)
+                response.status_code,
+                headers={"content-type": response.headers.get("content-type", "")},
+                content=bytes(body),
             )
             return FetchResult(
                 url=str(parsed),

@@ -4,8 +4,10 @@ No real network: DNS is stubbed and HTTP goes through httpx.MockTransport.
 """
 
 import asyncio
+import gzip
 import ipaddress
 import sys
+import zlib
 from pathlib import Path
 
 import httpx
@@ -103,6 +105,41 @@ def test_fetch_connects_to_pinned_ip_with_original_host_and_sni(dns):
     assert req.extensions["sni_hostname"] == "example.com"  # TLS cert is still checked for the name
     assert req.url.path == "/a" and req.url.query == b"b=1"
     assert result.text == "<p>Café</p>" and result.url == "https://example.com/a?b=1"
+
+
+@pytest.mark.parametrize("encoding,compress", [("gzip", gzip.compress), ("deflate", zlib.compress)])
+def test_compressed_pages_are_decoded_once_with_the_original_charset(dns, encoding, compress):
+    body = "<p>Café</p>".encode("iso-8859-1")
+    wire_body = compress(body)
+
+    class CompressedBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield wire_body
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(
+        200,
+        headers={"content-type": "text/html; charset=iso-8859-1", "content-encoding": encoding},
+        stream=CompressedBody(),
+    ))
+    result = run(fetch_public_url("https://example.com/", max_bytes=1000, transport=transport))
+    assert result.text == "<p>Café</p>"
+
+
+def test_compressed_page_limit_applies_to_the_decoded_body(dns):
+    wire_body = gzip.compress(b"x" * 5000)
+    assert len(wire_body) < 1000
+
+    class CompressedBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield wire_body
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(
+        200,
+        headers={"content-type": "text/html", "content-encoding": "gzip", "content-length": str(len(wire_body))},
+        stream=CompressedBody(),
+    ))
+    with pytest.raises(ResponseTooLargeError):
+        run(fetch_public_url("https://example.com/", max_bytes=1000, transport=transport))
 
 
 def test_redirect_to_internal_address_is_refused(dns):
