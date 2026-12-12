@@ -19,4 +19,12 @@ EXPOSE 9099
 
 # IMPORTANT: exactly ONE worker. Sessions, FAISS indexes and guest accounts live
 # in process memory, so multiple workers would not share state. Scale vertically.
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "9099", "--workers", "1"]
+#
+# --proxy-headers / --forwarded-allow-ips: the backend only ever sits behind
+# Caddy (compose `expose`s 9099 to the internal network, never publishes it), and
+# Caddy overwrites X-Forwarded-For with the real visitor IP. Trusting it makes
+# request.client.host the visitor rather than Caddy's container IP — without it
+# every rate limit and per-network daily cap would be one bucket shared by ALL
+# users. Never publish port 9099 directly while this is set.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "9099", "--workers", "1", \
+     "--proxy-headers", "--forwarded-allow-ips", "*"]

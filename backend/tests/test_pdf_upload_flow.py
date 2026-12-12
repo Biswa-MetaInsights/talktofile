@@ -28,7 +28,8 @@ def test_upload_ws_and_original_content(tmp_path, monkeypatch, allow_cloud):
     monkeypatch.setattr(document, "get_settings", lambda: cfg)
     monkeypatch.setattr(orchestrator, "get_settings", lambda: cfg)
     monkeypatch.setattr(usage, "count_today", lambda *a: 0)
-    monkeypatch.setattr(usage, "log_usage", lambda *a: None)
+    monkeypatch.setattr(usage, "log_usage", lambda *a, **k: None)
+    monkeypatch.setattr(document, "network_quota_error", lambda *a: None)
     user = {"username": "pdf-test@example.invalid", "plan": "pro"}
     monkeypatch.setattr(document, "resolve_ws_user", lambda token: user if token == "test-token" else None)
     cloud_calls = []

@@ -29,6 +29,27 @@ class Settings(BaseSettings):
     pro_daily_questions: int = 300
     free_daily_uploads: int = 5
     pro_daily_uploads: int = 50
+    # Voice dictation (Whisper) — previously uncapped.
+    free_daily_transcriptions: int = 20
+    pro_daily_transcriptions: int = 100
+
+    # Per-network caps (keyed by a keyed hash of the client IP — the raw IP is
+    # never stored). Per-account caps alone are bypassable: every POST
+    # /auth/guest mints a new guest with fresh counters. "guest_network_*" bounds
+    # what ALL guest accounts from one network can do per rolling 24h;
+    # "network_*" bounds every account (guest or registered) from one network.
+    # Kept generous so a classroom or office behind one NAT IP still works.
+    guest_network_daily_uploads: int = 40
+    guest_network_daily_questions: int = 200
+    guest_network_daily_transcriptions: int = 40
+    network_daily_uploads: int = 300
+    network_daily_questions: int = 2000
+    network_daily_transcriptions: int = 300
+
+    # Upper bound on extracted text per document (characters) before chunking
+    # and embedding. Office files can decompress far beyond their upload size;
+    # anything past this is not indexed and the user is told.
+    max_document_chars: int = Field(default=4_000_000, ge=10_000)
 
     # Local PDF parsing has no model/API fees. OCR runs in memory via Tesseract.
     pdf_max_pages: int = Field(default=200, ge=1, le=1000)
@@ -55,6 +76,17 @@ class Settings(BaseSettings):
 
     def daily_upload_limit(self, plan: str) -> int:
         return self.pro_daily_uploads if plan == "pro" else self.free_daily_uploads
+
+    def daily_transcription_limit(self, plan: str) -> int:
+        return self.pro_daily_transcriptions if plan == "pro" else self.free_daily_transcriptions
+
+    def network_daily_limit(self, event_type: str, guests_only: bool) -> int | None:
+        """Per-network cap for an event type (None = no cap for that event)."""
+        key = {"upload": "uploads", "question": "questions", "transcribe": "transcriptions"}.get(event_type)
+        if key is None:
+            return None
+        prefix = "guest_network_daily_" if guests_only else "network_daily_"
+        return getattr(self, prefix + key)
 
     # How much of each document's text the slide generator sends to the model
     # (characters per document). More context = better decks but a pricier call.

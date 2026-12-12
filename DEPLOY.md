@@ -10,6 +10,13 @@ The backend therefore runs **one Uvicorn worker** and you scale **vertically**
 (bigger box), not horizontally. Hundreds of concurrent users on a modest VPS is
 fine for an MVP; true multi‑instance needs a shared session store (future work).
 
+## Client IPs (rate limits and per-network caps)
+The backend container runs uvicorn with `--proxy-headers --forwarded-allow-ips *`
+so it sees the visitor's IP from Caddy's `X-Forwarded-For` instead of Caddy's own
+container IP. Rate limits and the per-network daily caps depend on this. That is
+only safe because compose `expose`s port 9099 to the internal network and never
+publishes it: **do not add a `ports:` mapping for the backend**.
+
 ## Prerequisites
 - A VM (e.g. Hetzner CX22) with Docker + Docker Compose.
 - A domain's DNS **A record** pointing at the VM, ports **80 and 443** open

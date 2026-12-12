@@ -229,7 +229,15 @@ All routes are under `/api`. Routers: `auth`, `document`, `chat`, `feedback` (se
 | `persona_agent.py` | Optional Pro personalization of the assistant for a user's domain. Its output is prepended verbatim to the answering prompt, so the generator is told **not to name the assistant** — see the naming rule under *What Is Talktofile?* |
 
 **Config & limits** (`core/config.py`): plan tiers, per-day usage caps (cost control against the
-OpenAI bill), CORS origins, Supabase toggle. Sessions live in memory (`core/session_store.py`) —
+OpenAI bill), CORS origins, Supabase toggle. Daily caps are enforced at **two layers** (`core/usage.py`):
+per account (`count_today`) **and** per network (`network_quota_error`, keyed by an HMAC of the client
+IP stored in `usage_events.client_key` — never the raw IP), because every `POST /auth/guest` mints a
+fresh guest with fresh counters. **Any new endpoint that spends OpenAI money must call both** and pass
+`client_key`/`is_guest` to `log_usage`. Per-client keys only work because the Dockerfile runs uvicorn
+with `--proxy-headers --forwarded-allow-ips *` behind Caddy — keep port 9099 unpublished.
+**User-supplied URLs are fetched only via `core/url_fetch.fetch_public_url`** (public IPs only,
+connection pinned to the checked IP, redirects re-validated, size-capped) — never call `httpx` on a
+user URL directly. Extracted text per document is capped at `max_document_chars`. Sessions live in memory (`core/session_store.py`) —
 extracted document content is **not** written to disk. Optional LlamaParse sends
 selected pages to an external provider with separate retention; see `docs/PDF_PARSING.md`.
 The persistent parse-budget volume holds credit counters only.
