@@ -71,6 +71,11 @@ docker compose up -d
 Set `DOMAIN=localhost` in `.env` and `docker compose up`. Caddy serves on
 https://localhost with its internal CA (browser will warn — expected locally).
 
+## ERP gateway (optional)
+`frontend/Caddyfile` also serves `erp.<DOMAIN>` → the `erp-gateway` container from the
+`talktofile-erp-integration` repo, which joins `talktofile-network`. Add a DNS A record for
+`erp.<DOMAIN>` before deploying it; the steps are in that repo's `deploy/DEPLOY.md`.
+
 ## Operational notes
 - A backend restart wipes in‑memory guest/document sessions (by design). Registered
   users + feedback + usage live in Supabase Postgres and persist.

@@ -33,6 +33,12 @@ Activation awaits an EU API key, real provider quality/cost checks and review of
 the enabled consent UI. Local OCR/table extraction is already deployed and the
 live upload/Q&A check passed. See `docs/PDF_PARSING.md` and the validation report.
 
+ERP integrations (Odoo, Teamleader, Sage) live in the separate
+`talktofile-erp-integration` repo and call this backend through a gateway on the
+same VM. Caddy already routes `erp.<DOMAIN>` to it (`frontend/Caddyfile`); the
+gateway itself is not deployed yet. See that repo's `deploy/DEPLOY.md`.
+Caddy also routes `legal.<DOMAIN>` to the law-firm app (`talktofile-legal-integration` repo), not deployed yet.
+
 ---
 
 ## Not started — known gaps
