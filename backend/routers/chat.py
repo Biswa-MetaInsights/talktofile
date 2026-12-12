@@ -136,7 +136,10 @@ async def chat_ws(websocket: WebSocket, session_id: str):
                 except Exception as exc:
                     print(f"[sources] gather_sources failed: {exc!r}")
                 try:
-                    followups = await generate_followup_questions(question, complete_answer, oai)
+                    followups = await generate_followup_questions(
+                        question, complete_answer, oai,
+                        documents=[(d.filename, d.raw_text) for d in session.documents],
+                    )
                     if isinstance(followups, list) and followups:
                         await websocket.send_json({"type": "followups", "questions": followups})
                 except Exception:

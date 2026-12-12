@@ -274,10 +274,9 @@ async def run_pipeline(
                 documents[0].raw_text, client
             )
         else:
-            from agents.analyst_agent import summary_to_text
-            summaries = [(d.filename, summary_to_text(d.summary)) for d in documents]
+            sources = [(d.filename, d.raw_text) for d in documents]
             session.suggested_questions = await generate_multi_doc_questions(
-                summaries, session.mode, client
+                sources, session.mode, client
             )
 
         session.ready = True

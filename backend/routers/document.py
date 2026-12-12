@@ -330,13 +330,13 @@ async def remove_file(
     session.documents.pop(idx)
 
     # Refresh suggested questions for the new set. Best-effort: a failure here must
-    # not undo the removal, so we keep the (now slightly stale) old suggestions.
+    # not undo the removal. Clear old suggestions so removed-file facts cannot linger.
+    session.suggested_questions = []
     try:
         from openai import AsyncOpenAI
         from agents.analyst_agent import (
             generate_suggested_questions,
             generate_multi_doc_questions,
-            summary_to_text,
         )
         client = AsyncOpenAI(api_key=get_settings().openai_api_key)
         if len(session.documents) == 1:
@@ -344,9 +344,9 @@ async def remove_file(
                 session.documents[0].raw_text, client
             )
         else:
-            summaries = [(d.filename, summary_to_text(d.summary)) for d in session.documents]
+            sources = [(d.filename, d.raw_text) for d in session.documents]
             session.suggested_questions = await generate_multi_doc_questions(
-                summaries, session.mode, client
+                sources, session.mode, client
             )
     except Exception:
         import traceback
