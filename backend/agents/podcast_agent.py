@@ -18,9 +18,16 @@ deeply studied this document). The conversation should:
 - Use natural, conversational language (not formal/academic)
 - Include moments where HOST asks follow-up questions or clarifications
 - End with key takeaways or actionable insights
-- Run approximately 800-1200 words total
+- Match the length to the source: a short document needs only a short conversation. Never pad it.
 
-The conversation must be grounded in the document — do not invent facts not present in it.
+DOCUMENT-ONLY RULES (override every style or depth request):
+- Every factual statement and every substantive HOST question must be answerable from the original text.
+- A topic being mentioned does not supply a definition, example, reason, benefit, named tool, or alternative.
+- Do not add general knowledge, even if accurate. Do not define abbreviations or supply examples unless the source does.
+- Use only original document text as evidence; generated summaries, the user request and earlier dialogue are not evidence.
+- If a requested detail is missing, say the document does not specify it and return to stated facts.
+- Never recommend outside sources or contacting people unless that instruction is itself in the source.
+- Simple greetings and neutral transitions are fine; do not invent the speakers' credentials or experiences.
 
 Return ONLY a JSON array (no markdown, no extra text):
 [
@@ -33,18 +40,15 @@ Return ONLY a JSON array (no markdown, no extra text):
 def _build_context(documents: list[DocumentData]) -> str:
     parts = []
     for doc in documents:
-        if isinstance(doc.summary, dict):
-            s = doc.summary
-            overview = s.get("overview", "")
-            kps = "; ".join(s.get("key_points", []))
-            topics = ", ".join(s.get("topics", []))
-            parts.append(
-                f"=== {doc.filename} ===\n"
-                f"Overview: {overview}\nKey points: {kps}\nTopics: {topics}"
-            )
-        if doc.chunks:
-            content = "\n\n".join(doc.chunks)[:8000]
-            parts.append(f"Content:\n{content}")
+        text = (doc.raw_text or "\n\n".join(doc.chunks)).strip()
+        if text:
+            # Original extracted text includes recovered tables and OCR. Generated
+            # summaries can contain unsupported details, so never use them here.
+            if len(text) > 12000:
+                third = 4000
+                middle = (len(text) - third) // 2
+                text = f"{text[:third]}\n[...]\n{text[middle:middle + third]}\n[...]\n{text[-third:]}"
+            parts.append(f"=== ORIGINAL FILE: {doc.filename} ===\n{text}")
     return "\n\n".join(parts)
 
 
@@ -55,8 +59,12 @@ user request, generate ONLY the new continuation dialogue segments.
 Rules:
 - Continue naturally from where the conversation left off — do not repeat anything already said.
 - Focus the continuation on what the user requested (e.g. "go deeper on X", "add more about Y").
-- Stay grounded in the document — do not invent facts not in it.
-- Generate 4–10 new exchanges (not a full new podcast).
+- Use ONLY the original document text as evidence, never the existing script or request.
+- Every factual statement and substantive question needs an answer in that original text.
+- Do not add outside definitions, examples, platforms, reasons, recommendations or alternatives.
+- Do not repeat unsupported claims from earlier dialogue. A topic mention is not a definition.
+- If requested details are absent, state that plainly and keep the continuation short.
+- Generate at most 4–10 new exchanges; fewer is correct when the source has little information.
 - Return ONLY a JSON array (no markdown, no extra text):
 [
   {"speaker": "HOST", "text": "..."},
@@ -83,7 +91,7 @@ async def extend_podcast(documents: list[DocumentData], existing_script: list[di
                 f"User request: {user_request}"
             )},
         ],
-        temperature=0.7,
+        temperature=0.2,
         max_tokens=2000,
     )
 
@@ -102,9 +110,9 @@ async def extend_podcast(documents: list[DocumentData], existing_script: list[di
 
 _LANGUAGES = {"en": "English", "fr": "French", "nl": "Dutch"}
 _DEPTHS = {
-    "easy": "Explain in plain language, define terms and use simple examples.",
-    "in_depth": "Explain concepts thoroughly, with context, nuances and examples.",
-    "expert": "Provide rigorous technical detail, assumptions, trade-offs and edge cases.",
+    "easy": "Explain stated facts in plain language. Define terms or use examples ONLY when the source supplies them.",
+    "in_depth": "Connect and explain the details actually stated in the document, without adding outside context.",
+    "expert": "Use precise terminology and discuss technical details ONLY to the extent documented. Do not invent missing depth.",
 }
 
 
@@ -124,7 +132,7 @@ async def generate_podcast(documents: list[DocumentData], language: str = "en", 
                 f"Document content:\n\n{context}"
             )},
         ],
-        temperature=0.7,
+        temperature=0.2,
         max_tokens=4000,
     )
 
